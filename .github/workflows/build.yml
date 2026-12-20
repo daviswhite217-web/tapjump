@@ -1,0 +1,165 @@
+name: Build APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Generate project
+        run: |
+          mkdir -p app/src/main/java/com/example/tapjump app/src/main/assets
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "TapJump"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'com.example.tapjump'
+              compileSdk 34
+              defaultConfig {
+                  applicationId "com.example.tapjump"
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName "1.0"
+              }
+              buildTypes {
+                  release {
+                      minifyEnabled false
+                  }
+              }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:allowBackup="true"
+                  android:label="TapJump"
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/example/tapjump/MainActivity.java <<'EOF'
+          package com.example.tapjump;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  WebView webView = new WebView(this);
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  webView.setBackgroundColor(0xFF111827);
+                  webView.loadUrl("file:///android_asset/index.html");
+                  setContentView(webView);
+              }
+          }
+          EOF
+          cat > app/src/main/assets/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html>
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+          <title>Tap Jump</title>
+          <style>
+          html,body{margin:0;height:100%;background:#111827;overflow:hidden;touch-action:none}
+          canvas{display:block;width:100vw;height:100vh}
+          </style>
+          </head>
+          <body>
+          <canvas id="c"></canvas>
+          <script>
+          const c=document.getElementById('c'),x=c.getContext('2d');
+          let W,H,ground,player,obstacles,score,best=0,state='ready',t=0;
+          function resize(){W=c.width=innerWidth;H=c.height=innerHeight;ground=H*0.8;player={x:W*0.2,y:ground-40,w:40,h:40,vy:0,onGround:true};}
+          addEventListener('resize',resize);resize();
+          function reset(){score=0;obstacles=[];t=0;state='ready';player.y=ground-player.h;player.vy=0;player.onGround=true;}
+          function jump(){if(state==='ready'){state='play';} if(state==='play'&&player.onGround){player.vy=-Math.min(900,H*1.2);player.onGround=false;} if(state==='over'){reset();state='play';}}
+          addEventListener('pointerdown',e=>{e.preventDefault();jump();});
+          function update(dt){
+           if(state!=='play')return;
+           t+=dt;score+=dt*10;
+           player.vy+=2200*dt;player.y+=player.vy*dt;
+           if(player.y+player.h>=ground){player.y=ground-player.h;player.vy=0;player.onGround=true;}
+           if(t>0.8){t=0;obstacles.push({x:W,y:ground-50,w:30+Math.random()*30,h:50+Math.random()*60});}
+           for(const o of obstacles){o.x-=220*dt;}
+           obstacles=obstacles.filter(o=>o.x+o.w>-10);
+           for(const o of obstacles){
+            if(player.x<o.x+o.w&&player.x+player.w>o.x&&player.y<o.y+o.h&&player.y+player.h>o.y){state='over';best=Math.max(best,Math.floor(score));}
+           }
+          }
+          function draw(){
+           x.fillStyle='#111827';x.fillRect(0,0,W,H);
+           x.fillStyle='#374151';x.fillRect(0,ground,W,H-ground);
+           x.fillStyle='#60a5fa';x.fillRect(player.x,player.y,player.w,player.h);
+           x.fillStyle='#f87171';for(const o of obstacles)x.fillRect(o.x,o.y,o.w,o.h);
+           x.fillStyle='#e5e7eb';x.font='20px sans-serif';x.textAlign='left';x.fillText('得分 '+Math.floor(score),16,32);x.fillText('最高 '+best,16,60);
+           if(state==='ready'){x.textAlign='center';x.font='28px sans-serif';x.fillText('点击屏幕跳跃',W/2,H*0.35);}
+           if(state==='over'){x.textAlign='center';x.font='28px sans-serif';x.fillText('游戏结束',W/2,H*0.35);x.font='20px sans-serif';x.fillText('点击重新开始',W/2,H*0.35+40);}
+          }
+          let last=performance.now();
+          function loop(now){const dt=Math.min((now-last)/1000,0.033);last=now;update(dt);draw();requestAnimationFrame(loop);}
+          requestAnimationFrame(loop);
+          </script>
+          </body>
+          </html>
+          EOF
+          yes | sdkmanager --licenses >/dev/null || true
+          gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
